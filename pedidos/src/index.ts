@@ -1,57 +1,116 @@
-import express from "express";
-import { Worker } from "node:worker_threads";
-import path from "node:path";
-import { medirLatencia, resumenMetricas } from "./metricas";
-import { contarPrimosEnPool, estadoPool } from "./pool";
+import express, {Request, Response} from "express";
+import {randomUUID} from "node:crypto"; // ES PARA GENERAR VALORES ALEATOREOS
+import {contarPrimos} from "./calculo"; ///
+import {Worker} from "node:worker_threads"; // importar el uso de lworker 
+import path from "node:path"
+import { llamar, aHttp } from "./inventario-grpc";
 
-const app = express();
-app.use(express.json());
-app.use(medirLatencia);
+const PORT= Number(process.env.PORT?? 3000);
+const INVENTARIO_URL= process.env.INVENTARIO_URL ?? "http://localhost:3001";
+const TIMEOUT_MS = Number(process.env.TIMEOUT_MS ?? 2000);
+const REPORTE_N =Number(process.env.REPORTE_N?? 8_000_000)
 
-function leerN(valor: unknown): number {
-  const n = Number(valor ?? 2000000);
-  return Number.isFinite(n) && n > 1 ? Math.floor(n) : 2000000;
+
+interface Pedido {
+    id: string;
+    sku: string;
+    cantidad: number;
+    creadoEn: string;
 }
 
-app.get("/health", (_req, res) => {
-  res.json({ estado: "ok" });
+const pedidos: Pedido []=[];
+const app= express();
+app.use(express.json());
+
+// consulta salud del servicio
+app.get ("/health",(_req: Request, res: Response) =>{
+
+    res.json({status:"ok",servicio: "pedidos"});
 });
 
-// Reporte que congela el servicio (bucle síncrono de ~8 s)
-app.get("/reporte/bloqueante", (_req, res) => {
-  const fin = Date.now() + 8000;
-  while (Date.now() < fin) {
-    // ocupa el único hilo de Node
-  }
-  res.json({ reporte: "listo" });
+/// listado de pedidos
+app.get("/pedidos",(_req: Request, res: Response) =>{
+
+    res.json(pedidos);
+
+});
+// saervicio de ingreso de pedidos
+
+app.post("/pedidos",async(req: Request, res: Response )=>{
+const {sku, cantidad}= req.body??{};
+if (typeof sku !== "string" || !Number.isInteger(cantidad) || cantidad > 2147483647 || cantidad < -2147483648){
+     res.status(400).json ({error: "sku o cantidad invÃ¡lidos"});
+     return;
+
+}
+const inicio = performance.now(); // tomar el tiempo de inicio
+
+try{
+        await llamar("Reservar", { sku, cantidad });
+        const pedido: Pedido = {id : randomUUID(), sku, cantidad, creadoEn: new Date().toISOString()};
+        pedidos.push(pedido);
+        res.status(201).json(pedido);
+
+    } catch (error) {
+            const duracionMs= Math.round( performance.now() - inicio);
+            const { status, cuerpo } = aHttp(error);
+            console.error("[pedidos] " + cuerpo.error + ": " + cuerpo.motivo);
+            res.status(status).json({ ...cuerpo, duracionMs });
+}
 });
 
-// Un hilo por petición, sin límite
-app.get("/reporte/worker", (req, res) => {
-  const n = leerN(req.query.n);
-  const w = new Worker(path.join(__dirname, "worker-reporte.js"), { workerData: { n } });
-  w.once("message", (r) => res.json({ modo: "worker", ...r }));
-  w.once("error", (e) => res.status(500).json({ error: e.message }));
+
+/////
+    function leerN(req: Request):number{
+        const n = Number(req.query.n ?? REPORTE_N);
+        return Number.isInteger(n) && n>0 && n<=50_000_000 ? n : REPORTE_N;
+    };
+
+app.get("/reporte/bloqueante",(req: Request, res: Response )=>{
+    const n= leerN(req);
+    const inicio= performance.now();
+    const primos= contarPrimos(n);
+    const duracionMs=Math.round(performance.now()-inicio);
+    res.json({modo:"bloqueando",n, primos, duracionMs});
 });
 
-// Pool con límite
-app.get("/reporte/pool", async (req, res) => {
-  const n = leerN(req.query.n);
-  try {
-    const r = await contarPrimosEnPool(n);
-    res.json({ modo: "pool", ...r });
-  } catch (e) {
-    const err = e as Error;
-    if (err.name === "PoolLleno") {
-      res.set("Retry-After", "1").status(503).json({ error: "PoolLleno", pool: estadoPool() });
-    } else {
-      res.status(500).json({ error: err.message });
-    }
-  }
+/// con el hilo del worker
+// importar libreria de path y worker
+//import {Worker} from "node:worker_threads"; // importar el uso de lworker 
+//import path from "node:path"
+
+function contarPrimosenWorker(n:number): Promise<number>{
+
+    return new Promise (( resolve,reject)=>{
+            const archivo = path.join (__dirname, "worker-reporte.js");
+            const w= new Worker(archivo, {workerData:{n}});
+        w.once("message",(primos: number) => resolve(primos) );
+        w.once("error",reject);
+
+        });
+
+};
+
+app.get("/reporte/worker", async (req: Request, res: Response )=>{
+ const n= leerN(req);
+    const inicio= performance.now();
+    const primos= await contarPrimosenWorker(n);
+    const duracionMs=Math.round(performance.now()-inicio);
+    res.json({modo:"worker",n, primos, duracionMs});
+
 });
 
-app.get("/metricas", (_req, res) => {
-  res.json({ ...resumenMetricas(), pool: estadoPool() });
+// puerto en el que escucha
+app.listen(PORT,()=>{
+
+console.log("servivio de pedidos escuchando en el puerto: "+PORT+ " inventario: "+INVENTARIO_URL+ " timeout: "+TIMEOUT_MS+"ms");        
+
+
 });
 
-app.listen(3000, () => console.log("Pedidos escuchando en :3000"));
+
+
+
+
+
+
