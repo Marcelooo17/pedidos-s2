@@ -26,7 +26,7 @@ function ejecutar(trabajo: Trabajo): void {
     if (siguiente) ejecutar(siguiente);
   };
   worker.once("message", (r: Resultado) => terminar(undefined, r));
-  worker.once("error", (e) => terminar(e));
+  worker.once("error", (e) => terminar(e instanceof Error ? e : new Error(String(e))));
   worker.once("exit", (code) => terminar(new Error(`worker termino con codigo ${code}`)));
 }
 
