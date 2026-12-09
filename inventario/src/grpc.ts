@@ -22,6 +22,7 @@ interface Stock {
 interface SolicitudReserva {
   sku: string;
   cantidad: number;
+  clave: string;
 }
 
 interface Reserva {
@@ -31,6 +32,9 @@ interface Reserva {
 }
 
 const esperar = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+// variable que maneja el tiempo de error
+export const caos = {lentas: 0};
+const reservasHechas = new Map<string, Reserva>(); //
 
 export function iniciarGrpc(stock: Map<string, number>, retardoMs: number) {
   async function consultarStock(
@@ -38,6 +42,7 @@ export function iniciarGrpc(stock: Map<string, number>, retardoMs: number) {
     callback: grpc.sendUnaryData<Stock>,
   ) {
     if (retardoMs > 0) await esperar(retardoMs);
+
     const sku = call.request.sku;
     const disponible = stock.get(sku);
     if (disponible === undefined) {
@@ -51,8 +56,25 @@ export function iniciarGrpc(stock: Map<string, number>, retardoMs: number) {
     call: grpc.ServerUnaryCall<SolicitudReserva, Reserva>,
     callback: grpc.sendUnaryData<Reserva>,
   ) {
-    if (retardoMs > 0) await esperar(retardoMs);
-    const { sku, cantidad } = call.request;
+    const { sku, cantidad, clave } = call.request;
+    let demora = retardoMs;
+    if (caos.lentas > 0) {
+      caos.lentas--;
+      demora = 3000;
+      console.log("[inventario] respuesta lenta", clave, demora + " ms");
+    }
+    const previa = reservasHechas.get(clave);
+    if (previa) {
+      if (previa.sku !== sku || previa.reservado !== cantidad) {
+        console.log("[inventario] ALREADY_EXISTS", clave, sku, cantidad);
+        callback({ code: grpc.status.ALREADY_EXISTS, details: "La clave ya se utilizó con otro SKU o cantidad." });
+        return;
+      }
+      console.log("[inventario] reserva repetida", clave, "restante", previa.restante);
+      if (demora > 0) await esperar(demora);
+      callback(null, previa);
+      return;
+    }
     if (!Number.isInteger(cantidad) || cantidad <= 0) {
       callback({ code: grpc.status.INVALID_ARGUMENT, details: "la cantidad debe ser un entero mayor que 0" });
       return;
@@ -67,8 +89,11 @@ export function iniciarGrpc(stock: Map<string, number>, retardoMs: number) {
       return;
     }
     stock.set(sku, disponible - cantidad);
-    console.log("reservadas " + cantidad + " de " + sku + "; quedan " + (disponible - cantidad));
-    callback(null, { sku, reservado: cantidad, restante: disponible - cantidad });
+    const reserva = {sku, reservado: cantidad, restante: disponible - cantidad};
+    if (clave) reservasHechas.set(clave, reserva);
+    console.log("reservadas " + cantidad + " de " + sku + "; quedan " + reserva.restante + " clave " + clave);
+    if (demora > 0) await esperar(demora);
+    callback(null, reserva);
   }
 
   const servidor = new grpc.Server();

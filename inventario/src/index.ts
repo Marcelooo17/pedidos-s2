@@ -1,5 +1,6 @@
 import express,{Request, Response} from "express";
-import { iniciarGrpc } from "./grpc";
+import { iniciarGrpc, caos } from "./grpc";
+
 
 const PORT= Number(process.env.PORT??3001);
 
@@ -7,6 +8,7 @@ const RETARDO_MS=Number(process.env.RETARDO_MS??1000);
 const stock= new Map<string,number>([
 ["Laptop-14",5],
 ["MOUSE-USB",40],
+["MORALES-USB",25],
 ["TECLADO-ES",12],
 ["MONITOR-24",0]
 
@@ -17,6 +19,11 @@ const app= express();
 app.get("/health",(_req: Request, res: Response) =>{
 
     res.json({status:"ok",servicio: "inventario"});
+});
+
+app.post("/caos", (req: Request, res: Response) =>{
+    caos.lentas = Number(req.query.lentas??1);
+    res.json({lentas: caos.lentas});
 });
 
 
