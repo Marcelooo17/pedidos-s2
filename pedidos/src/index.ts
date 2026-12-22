@@ -1,13 +1,12 @@
 import express, {Request, Response} from "express";
 import {randomUUID} from "node:crypto"; // ES PARA GENERAR VALORES ALEATOREOS
 import {contarPrimos} from "./calculo"; ///
-import {Worker} from "node:worker_threads"; // importar el uso de lworker 
+import {Worker} from "node:worker_threads"; // importar el uso de lworker
 import path from "node:path"
 import { llamar, aHttp } from "./inventario-grpc";
+import {conectar, publicar} from "./mensajeria"
 
 const PORT= Number(process.env.PORT?? 3000);
-const INVENTARIO_URL= process.env.INVENTARIO_URL ?? "http://localhost:3001";
-const TIMEOUT_MS = Number(process.env.TIMEOUT_MS ?? 2000);
 const REPORTE_N =Number(process.env.REPORTE_N?? 8_000_000)
 
 
@@ -55,6 +54,10 @@ try{
         pedidos.push(pedido);
         res.status(201).json(pedido);
 
+        const publicado = await publicar("pedido.creado", {tipo:"PedidoCreado",...pedido})
+
+        if(!publicado) console.error("pedido.creado no publicado " + pedido.id)
+
     } catch (error) {
             const duracionMs= Math.round( performance.now() - inicio);
             const { status, cuerpo } = aHttp(error);
@@ -80,7 +83,7 @@ app.get("/reporte/bloqueante",(req: Request, res: Response )=>{
 
 /// con el hilo del worker
 // importar libreria de path y worker
-//import {Worker} from "node:worker_threads"; // importar el uso de lworker 
+//import {Worker} from "node:worker_threads"; // importar el uso de lworker
 //import path from "node:path"
 
 function contarPrimosenWorker(n:number): Promise<number>{
@@ -104,17 +107,20 @@ app.get("/reporte/worker", async (req: Request, res: Response )=>{
 
 });
 
-// puerto en el que escucha
-app.listen(PORT,()=>{
-
-console.log("servivio de pedidos escuchando en el puerto: "+PORT+ " inventario: "+INVENTARIO_URL+ " timeout: "+TIMEOUT_MS+"ms");        
-
-
+app.post("/reportes", async (req: Request, res: Response) => {
+    const solicitud = {
+        tipo: "ReporteSolicitado",
+        id: randomUUID(),
+        n: leerN(req),
+        solicitadoEn: new Date().toISOString()
+    };
+    if (!await publicar("reporte.solicitado", solicitud)) {
+        console.error("reporte.solicitado no publicado " + solicitud.id);
+        res.status(503).json({ error: "MENSAJERIA_NO_DISPONIBLE" });
+        return;
+    }
+    res.status(202).json({ ...solicitud, estado: "en cola" });
 });
 
-
-
-
-
-
-
+conectar().catch(error => console.error("RabbitMQ no disponible:", error.message));
+app.listen(PORT, () => console.log("Pedidos escucha en " + PORT));

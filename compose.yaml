@@ -1,23 +1,43 @@
 services:
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    ports:
+        - "5672:5672"
+        - "15672:15672"
+    healthcheck:
+        test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+        interval: 10s
+        timeout: 10s
+        retries: 5
+        start_period: 20s
+
+
   inventario:
     build: ./inventario
     ports:
       - "3001:3001"
+      - "50051:50051"
     healthcheck:
-      test: ["CMD","wget","-q0-","http://localhost:3001/health"]
+      test: ["CMD", "wget", "-qO-", "http://localhost:3001/health"]
       interval: 10s
       timeout: 3s
       retries: 3
 
   pedidos:
     build: ./pedidos
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      inventario:
+        condition: service_healthy
     environment:
-      INVENTARIO_URL: "http://inventario:3001"
+      RABBITMQ_URL: "amqp://rabbitmq"
+      INVENTARIO_GRPC: "inventario:50051"
     ports:
       - "3000:3000"
     healthcheck:
-      test: ["CMD", "wget", "-q0-", "http://localhost:3000/health"]
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/health"]
       interval: 10s
       timeout: 3s
       retries: 3
-      

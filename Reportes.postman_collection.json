@@ -1,0 +1,116 @@
+{
+  "info": {
+    "name": "Mensajería · Pedidos y Reportes",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "n",
+      "value": "193000"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Calcular y esperar",
+      "request": {
+        "method": "GET",
+        "url": "http://localhost:3000/reporte/worker?n={{n}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Solicitar reporte",
+      "request": {
+        "method": "POST",
+        "url": "http://localhost:3000/reportes?n={{n}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 202\", () => pm.response.to.have.status(202));",
+              "pm.test(\"Comprobante\", () => pm.expect(pm.response.json()).to.include({tipo: \"ReporteSolicitado\", estado: \"en cola\", n: Number(pm.variables.get(\"n\"))}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Reporte sin RabbitMQ",
+      "request": {
+        "method": "POST",
+        "url": "http://localhost:3000/reportes?n={{n}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 503\", () => pm.response.to.have.status(503));",
+              "pm.test(\"Sin broker\", () => pm.expect(pm.response.json().error).to.eql(\"MENSAJERIA_NO_DISPONIBLE\"));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Crear pedido sin RabbitMQ",
+      "request": {
+        "method": "POST",
+        "url": "http://localhost:3000/pedidos",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"sku\":\"MOUSE-USB\",\"cantidad\":1}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Consultar pedidos",
+      "request": {
+        "method": "GET",
+        "url": "http://localhost:3000/pedidos"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
